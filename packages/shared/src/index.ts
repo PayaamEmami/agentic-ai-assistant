@@ -82,8 +82,6 @@ export {
   VoiceTurnAssistantTextResponse,
   VoiceTurnCompleteRequest,
   VoiceTurnCompleteResponse,
-  VoiceTurnPrepareRequest,
-  VoiceTurnPrepareResponse,
   VoiceToolCallRequest,
   VoiceToolCallResponse,
   VoiceSessionInterruptRequest,

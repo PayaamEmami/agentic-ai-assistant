@@ -92,7 +92,6 @@ function testServices(overrides: Partial<ApiServices> = {}): ApiServices {
       answerSession: vi.fn(),
       startTurn: vi.fn(),
       updateAssistantText: vi.fn(),
-      prepareTurn: vi.fn(),
       completeTurn: vi.fn(),
       submitToolCall: vi.fn(),
       interruptSession: vi.fn(),

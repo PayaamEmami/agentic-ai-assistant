@@ -55,6 +55,15 @@ describe('buildPersonalContext', () => {
     expect(context).toContain('Projects:\n- New project note\n- Old project note');
   });
 
+  it('keeps writing style and tone intact up to the saved 500 character limit', () => {
+    const writingStyle = `${'a'.repeat(490)} END`;
+    const tonePreference = `${'b'.repeat(400)}\nsecond line END`;
+    const context = buildPersonalContext(state({ profile: { writingStyle, tonePreference } }));
+
+    expect(context).toContain(`- Writing style: ${writingStyle}`);
+    expect(context).toContain(`- Tone preference: ${'b'.repeat(400)} second line END`);
+  });
+
   it('puts a matching older fact ahead of newer unrelated memories', () => {
     const memories = [
       memory('sister', 'fact', 'Sister lives in Seattle', '2020-01-01T00:00:00Z'),

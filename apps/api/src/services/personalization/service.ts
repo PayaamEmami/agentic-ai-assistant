@@ -57,8 +57,12 @@ export interface PersonalizationState {
   memories: MemoryItem[];
 }
 
+function normalizeText(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
 function truncateText(value: string, maxChars: number): string {
-  const normalized = value.replace(/\s+/g, ' ').trim();
+  const normalized = normalizeText(value);
   if (normalized.length <= maxChars) {
     return normalized;
   }
@@ -172,10 +176,10 @@ export function buildPersonalContext(
 
   const profileLines: string[] = [];
   if (state.profile.writingStyle) {
-    profileLines.push(`- Writing style: ${truncateText(state.profile.writingStyle, 220)}`);
+    profileLines.push(`- Writing style: ${normalizeText(state.profile.writingStyle)}`);
   }
   if (state.profile.tonePreference) {
-    profileLines.push(`- Tone preference: ${truncateText(state.profile.tonePreference, 220)}`);
+    profileLines.push(`- Tone preference: ${normalizeText(state.profile.tonePreference)}`);
   }
   if (profileLines.length > 0) {
     sections.push(`User profile:\n${profileLines.join('\n')}`);

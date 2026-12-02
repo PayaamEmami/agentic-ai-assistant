@@ -11,6 +11,14 @@ describe('buildChatTurnPrompt', () => {
     expect(prompt).toContain('Call search_workspace');
     expect(prompt).toContain('[Source N]');
   });
+
+  it('tells the model the chat UI renders markdown and math, but only in the chat turn prompt', () => {
+    const chatPrompt = buildChatTurnPrompt({});
+
+    expect(chatPrompt).toContain('renders markdown');
+    expect(chatPrompt).toContain('LaTeX math');
+    expect(buildSystemPrompt({})).not.toContain('markdown');
+  });
 });
 
 describe('buildSystemPrompt', () => {

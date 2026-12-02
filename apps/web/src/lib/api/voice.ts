@@ -50,17 +50,6 @@ export const voiceApi = {
       body: JSON.stringify({ text }),
     });
   },
-  prepareTurn(voiceTurnId: string, userTranscript?: string) {
-    return request<{
-      voiceTurnId: string;
-      instructions: string;
-      retrievedContext?: string;
-      hasRetrieval: boolean;
-    }>(`/api/voice/turns/${voiceTurnId}/prepare`, {
-      method: 'POST',
-      body: JSON.stringify(userTranscript ? { userTranscript } : {}),
-    });
-  },
   tools: {
     submitCall(input: {
       conversationId: string;

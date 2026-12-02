@@ -11,9 +11,11 @@ export interface RealtimeEventController {
   setConnectionLabel: (label: string) => void;
   setPhase: (phase: VoicePhase) => void;
   setUserCaption: Dispatch<SetStateAction<string>>;
+  markSessionReady: () => void;
   canInterruptAssistant: () => boolean;
-  interruptAssistant: () => void;
-  finalizeUserTranscript: (transcript: string) => Promise<void>;
+  clearInterruptedResponse: () => void;
+  appendUserTranscript: (itemId: string, delta: string) => void;
+  finalizeUserTranscript: (itemId: string, transcript: string) => Promise<void>;
   updateAssistantCaption: (
     source: AssistantCaptionSource,
     value: string,
@@ -38,17 +40,23 @@ function extractErrorMessage(event: RealtimeEvent): string {
     : 'Voice mode ran into an error.';
 }
 
+function itemIdOf(event: RealtimeEvent): string {
+  return typeof event.item_id === 'string' && event.item_id ? event.item_id : 'current';
+}
+
 export function createRealtimeEventHandler(controller: RealtimeEventController) {
   return async function handleRealtimeEvent(event: RealtimeEvent): Promise<void> {
     switch (event.type) {
+      // The session only exists once the media and event channels are up, so
+      // this is the first point where speech will be heard.
       case 'session.created':
-      case 'session.updated':
-        controller.setConnectionLabel('Connected. Start speaking when you are ready.');
-        controller.setPhase('listening');
+        controller.markSessionReady();
         return;
       case 'input_audio_buffer.speech_started':
+        // The session cancels its own response (interrupt_response), so only
+        // local state is cleared here.
         if (controller.canInterruptAssistant()) {
-          controller.interruptAssistant();
+          controller.clearInterruptedResponse();
         }
         controller.setPhase('listening');
         controller.setConnectionLabel('Listening...');
@@ -61,14 +69,14 @@ export function createRealtimeEventHandler(controller: RealtimeEventController) 
       case 'conversation.item.input_audio_transcription.delta': {
         const delta = typeof event.delta === 'string' ? event.delta : '';
         if (delta) {
-          controller.setUserCaption((previous) => previous + delta);
+          controller.appendUserTranscript(itemIdOf(event), delta);
         }
         return;
       }
       case 'conversation.item.input_audio_transcription.completed': {
         const transcript = typeof event.transcript === 'string' ? event.transcript.trim() : '';
         if (transcript) {
-          await controller.finalizeUserTranscript(transcript);
+          await controller.finalizeUserTranscript(itemIdOf(event), transcript);
         }
         return;
       }

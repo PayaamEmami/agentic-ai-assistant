@@ -80,14 +80,17 @@ function voiceSessionConfig(
     tool_choice: hasTools ? 'auto' : 'none',
     audio: {
       input: {
-        noise_reduction: { type: 'near_field' },
+        // Voice is mostly used from a phone held away from the face, not a headset.
+        noise_reduction: { type: 'far_field' },
         transcription: { model: input.transcriptionModel },
+        // Semantic VAD ends the turn when the words sound finished instead of after a
+        // fixed silence, so background noise is less likely to start or end a turn.
+        // Low eagerness gives slow speakers the longest wait before the turn ends.
         turn_detection: {
-          type: 'server_vad',
+          type: 'semantic_vad',
+          eagerness: 'low',
           create_response: false,
           interrupt_response: true,
-          prefix_padding_ms: 300,
-          silence_duration_ms: 3000,
         },
       },
       output: { voice: input.voice },

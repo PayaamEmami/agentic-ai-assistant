@@ -89,7 +89,19 @@ describe('OpenAIRealtimeProvider', () => {
       instructions: 'Be brief.',
       tool_choice: 'auto',
       tools: [{ type: 'function', name: 'time_now', description: 'Current time' }],
-      audio: { output: { voice: 'marin' } },
+      audio: {
+        input: {
+          noise_reduction: { type: 'far_field' },
+          transcription: { model: 'gpt-4o-mini-transcribe' },
+          turn_detection: {
+            type: 'semantic_vad',
+            eagerness: 'low',
+            create_response: false,
+            interrupt_response: true,
+          },
+        },
+        output: { voice: 'marin' },
+      },
     });
   });
 

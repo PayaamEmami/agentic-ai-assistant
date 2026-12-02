@@ -5,7 +5,6 @@ import {
   VoiceToolCallRequest,
   VoiceTurnAssistantTextRequest,
   VoiceTurnCompleteRequest,
-  VoiceTurnPrepareRequest,
   VoiceTurnStartRequest,
 } from '@aaa/shared';
 import { authenticate } from '../middleware/auth.js';
@@ -96,22 +95,6 @@ export async function voiceRoutes(app: FastifyInstance, options: VoiceRouteOptio
       return reply.status(200).send(result);
     },
   );
-
-  app.post<{ Params: { id: string } }>('/voice/turns/:id/prepare', async (request, reply) => {
-    const parsed = VoiceTurnPrepareRequest.safeParse(request.body ?? {});
-    if (!parsed.success) {
-      return reply.status(400).send({
-        error: { code: 'VALIDATION_ERROR', message: parsed.error.message },
-      });
-    }
-
-    const result = await voiceService.prepareTurn(
-      request.user!.id,
-      request.params.id,
-      parsed.data.userTranscript,
-    );
-    return reply.status(200).send(result);
-  });
 
   app.post<{ Params: { id: string } }>('/voice/turns/:id/complete', async (request, reply) => {
     const parsed = VoiceTurnCompleteRequest.safeParse(request.body ?? {});

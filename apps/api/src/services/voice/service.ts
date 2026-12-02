@@ -359,69 +359,6 @@ export class VoiceService {
     };
   }
 
-  async prepareTurn(userId: string, voiceTurnId: string, overrideUserTranscript?: string) {
-    getPool();
-
-    const { conversation } = await this.assertOwnedVoiceTurn(userId, voiceTurnId);
-
-    const recentMessages = await messageRepository.listByConversation(
-      conversation.id,
-      HISTORY_LIMIT,
-    );
-
-    const requestContent = (() => {
-      if (overrideUserTranscript && overrideUserTranscript.trim().length > 0) {
-        return overrideUserTranscript.trim();
-      }
-
-      for (let index = recentMessages.length - 1; index >= 0; index -= 1) {
-        const candidate = recentMessages[index];
-        if (candidate && candidate.role === 'user') {
-          const extracted = extractMessageText(candidate.content);
-          if (extracted.length > 0) {
-            return extracted;
-          }
-        }
-      }
-
-      return '';
-    })();
-
-    const [personalContext, availableTools] = await Promise.all([
-      this.personalizationService
-        .getPersonalContext(userId, requestContent)
-        .then((value) => value ?? null),
-      loadAvailableTools(userId).catch(() => [] as AvailableTool[]),
-    ]);
-
-    const instructions = buildRealtimeInstructions(
-      personalContext,
-      recentMessages,
-      availableTools,
-      (name) => this.realtime.toolName(name),
-    );
-
-    getLogger({
-      component: 'voice-service',
-      userId,
-      conversationId: conversation.id,
-    }).info(
-      {
-        event: 'voice.turn.prepared',
-        outcome: 'success',
-        voiceTurnId,
-        requestContentLength: requestContent.length,
-      },
-      'Prepared voice turn context',
-    );
-
-    return {
-      voiceTurnId,
-      instructions,
-      hasRetrieval: false,
-    };
-  }
-
   async updateAssistantText(userId: string, voiceTurnId: string, text: string) {
     getPool();
 

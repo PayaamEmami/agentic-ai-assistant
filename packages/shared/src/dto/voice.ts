@@ -52,19 +52,6 @@ export const VoiceTurnCompleteResponse = z.object({
 });
 export type VoiceTurnCompleteResponse = z.infer<typeof VoiceTurnCompleteResponse>;
 
-export const VoiceTurnPrepareRequest = z.object({
-  userTranscript: z.string().trim().min(1).max(32000).optional(),
-});
-export type VoiceTurnPrepareRequest = z.infer<typeof VoiceTurnPrepareRequest>;
-
-export const VoiceTurnPrepareResponse = z.object({
-  voiceTurnId: z.string().uuid(),
-  instructions: z.string(),
-  retrievedContext: z.string().optional(),
-  hasRetrieval: z.boolean(),
-});
-export type VoiceTurnPrepareResponse = z.infer<typeof VoiceTurnPrepareResponse>;
-
 export const VoiceToolCallRequest = z.object({
   conversationId: z.string().uuid(),
   voiceTurnId: z.string().uuid(),

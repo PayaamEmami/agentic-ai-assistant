@@ -15,6 +15,14 @@ import { useVoiceMeter } from './use-voice-meter';
 import { connectWebRtcVoiceSession } from './webrtc-connection';
 import { VoiceToolRegistry } from './tool-registry';
 
+const CONNECT_TIMEOUT_MS = 15_000;
+
+// The user's words are shown before the turn is saved, so the bubble uses a
+// local id per transcription item. The next conversation sync replaces it.
+function liveUserMessageId(itemId: string): string {
+  return `local-voice-user-${itemId}`;
+}
+
 interface UseLiveVoiceSessionOptions {
   startSession: () => Promise<SessionInit>;
   upsertVoiceMessage: (
@@ -47,19 +55,19 @@ export function useLiveVoiceSession({
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const conversationIdRef = useRef<string | null>(null);
   const sessionIdRef = useRef<string | null>(null);
-  const activeUserMessageIdRef = useRef<string | null>(null);
   const activeAssistantMessageIdRef = useRef<string | null>(null);
   const pendingUserTranscriptRef = useRef('');
   const pendingAssistantTranscriptRef = useRef('');
   const responseDoneRef = useRef(false);
   const isPersistingTurnRef = useRef(false);
   const phaseRef = useRef<VoicePhase>('idle');
-  const userMessageAddedRef = useRef(false);
   const assistantMessageAddedRef = useRef(false);
   const assistantCaptionSourceRef = useRef<AssistantCaptionSource | null>(null);
   const activeVoiceTurnIdRef = useRef<string | null>(null);
   const pendingTurnStartPromiseRef = useRef<Promise<string | null> | null>(null);
   const toolRegistryRef = useRef(new VoiceToolRegistry());
+  const liveUserTextRef = useRef(new Map<string, string>());
+  const connectTimeoutRef = useRef<number | null>(null);
 
   const setVoicePhase = (nextPhase: VoicePhase) => {
     phaseRef.current = nextPhase;
@@ -70,11 +78,9 @@ export function useLiveVoiceSession({
     pendingUserTranscriptRef.current = '';
     pendingAssistantTranscriptRef.current = '';
     responseDoneRef.current = false;
-    userMessageAddedRef.current = false;
     assistantMessageAddedRef.current = false;
     assistantCaptionSourceRef.current = null;
     activeVoiceTurnIdRef.current = null;
-    activeUserMessageIdRef.current = null;
     activeAssistantMessageIdRef.current = null;
     pendingTurnStartPromiseRef.current = null;
   };
@@ -138,17 +144,30 @@ export function useLiveVoiceSession({
       : new Error(typeof lastError === 'string' ? lastError : 'Voice request failed');
   };
 
-  const addVoiceMessageToChat = (
-    role: 'user' | 'assistant',
-    text: string,
-  ) => {
+  const addAssistantMessageToChat = (text: string) => {
     const conversationId = conversationIdRef.current;
-    const messageId = role === 'user' ? activeUserMessageIdRef.current : activeAssistantMessageIdRef.current;
+    const messageId = activeAssistantMessageIdRef.current;
     if (!conversationId || !messageId) {
       return;
     }
 
-    upsertVoiceMessage(conversationId, messageId, role, text);
+    upsertVoiceMessage(conversationId, messageId, 'assistant', text);
+  };
+
+  const showUserTranscript = (itemId: string, text: string) => {
+    const conversationId = conversationIdRef.current;
+    if (!conversationId) {
+      return;
+    }
+
+    upsertVoiceMessage(conversationId, liveUserMessageId(itemId), 'user', text);
+  };
+
+  const appendUserTranscript = (itemId: string, delta: string) => {
+    const text = (liveUserTextRef.current.get(itemId) ?? '') + delta;
+    liveUserTextRef.current.set(itemId, text);
+    setUserCaption(text);
+    showUserTranscript(itemId, text);
   };
 
   const ensureTurnStarted = async (userTranscript: string): Promise<string | null> => {
@@ -167,9 +186,12 @@ export function useLiveVoiceSession({
           api.voice.startTurn(conversationId, userTranscript),
         );
         activeVoiceTurnIdRef.current = result.voiceTurnId;
-        activeUserMessageIdRef.current = result.userMessageId;
         activeAssistantMessageIdRef.current = result.assistantMessageId;
         conversationIdRef.current = result.conversationId;
+        // The response starts before the turn is saved, so speech may already be in.
+        if (pendingAssistantTranscriptRef.current) {
+          addAssistantMessageToChat(pendingAssistantTranscriptRef.current);
+        }
         return result.voiceTurnId;
       } catch (startError) {
         const message = requestErrorMessage(startError, 'Failed to start the live voice turn.');
@@ -186,46 +208,21 @@ export function useLiveVoiceSession({
     return startPromise;
   };
 
-  const finalizeUserTranscript = async (transcript: string) => {
+  const finalizeUserTranscript = async (itemId: string, transcript: string) => {
     const trimmed = transcript.trim();
+    liveUserTextRef.current.delete(itemId);
     if (!trimmed) {
       return;
     }
 
     pendingUserTranscriptRef.current = trimmed;
     setUserCaption(trimmed);
+    showUserTranscript(itemId, trimmed);
 
-    const voiceTurnId = await ensureTurnStarted(trimmed);
-    if (!voiceTurnId) {
-      return;
-    }
-
-    if (!userMessageAddedRef.current) {
-      addVoiceMessageToChat('user', trimmed);
-      userMessageAddedRef.current = true;
-    }
-
-    try {
-      const prepared = await api.voice.prepareTurn(voiceTurnId, trimmed);
-      sendRealtimeEvent({
-        type: 'session.update',
-        session: {
-          type: 'realtime',
-          instructions: prepared.instructions,
-        },
-      });
-      sendRealtimeEvent({ type: 'response.create' });
-    } catch (prepareError) {
-      void reportClientError({
-        event: 'client.voice.prepare_failed',
-        component: 'use-live-voice-session',
-        message: 'Failed to prepare voice turn context; proceeding without retrieval',
-        error: prepareError,
-        conversationId: conversationIdRef.current ?? undefined,
-        voiceSessionId: sessionIdRef.current ?? undefined,
-      });
-      sendRealtimeEvent({ type: 'response.create' });
-    }
+    // Answer first. The session already holds the conversation, so saving the
+    // turn does not need to finish before the response starts.
+    sendRealtimeEvent({ type: 'response.create' });
+    await ensureTurnStarted(trimmed);
   };
 
   const selectAssistantCaptionSource = (source: AssistantCaptionSource) => {
@@ -259,13 +256,13 @@ export function useLiveVoiceSession({
     if (mode === 'append') {
       pendingAssistantTranscriptRef.current += value;
       setAssistantCaption((previous) => previous + value);
-      addVoiceMessageToChat('assistant', pendingAssistantTranscriptRef.current);
+      addAssistantMessageToChat(pendingAssistantTranscriptRef.current);
       return;
     }
 
     pendingAssistantTranscriptRef.current = normalized;
     setAssistantCaption(normalized);
-    addVoiceMessageToChat('assistant', normalized);
+    addAssistantMessageToChat(normalized);
   };
 
   const maybePersistTurn = async () => {
@@ -476,6 +473,13 @@ export function useLiveVoiceSession({
     });
   }, []);
 
+  const clearInterruptedResponse = useCallback(() => {
+    pendingAssistantTranscriptRef.current = '';
+    responseDoneRef.current = false;
+    setAssistantCaption('');
+    broadcastInterruptToServer();
+  }, [broadcastInterruptToServer]);
+
   const interruptAssistant = useCallback(() => {
     if (!canInterruptAssistant()) {
       return;
@@ -483,21 +487,17 @@ export function useLiveVoiceSession({
 
     sendRealtimeEvent({ type: 'response.cancel' });
     sendRealtimeEvent({ type: 'output_audio_buffer.clear' });
-    pendingAssistantTranscriptRef.current = '';
-    responseDoneRef.current = false;
-    setAssistantCaption('');
-    broadcastInterruptToServer();
-  }, [broadcastInterruptToServer, canInterruptAssistant, sendRealtimeEvent]);
+    clearInterruptedResponse();
+  }, [canInterruptAssistant, clearInterruptedResponse, sendRealtimeEvent]);
 
-  const teardown = useCallback(() => {
-    try {
-      if (canInterruptAssistant()) {
-        interruptAssistant();
-      }
-    } catch {
-      // Ignore teardown-time realtime errors.
+  const clearConnectTimeout = useCallback(() => {
+    if (connectTimeoutRef.current !== null) {
+      window.clearTimeout(connectTimeoutRef.current);
+      connectTimeoutRef.current = null;
     }
+  }, []);
 
+  const releaseConnection = useCallback(() => {
     dataChannelRef.current?.close();
     dataChannelRef.current = null;
 
@@ -516,15 +516,28 @@ export function useLiveVoiceSession({
       remoteAudioRef.current.srcObject = null;
       remoteAudioRef.current = null;
     }
+  }, [stopVoiceMeter]);
 
+  const teardown = useCallback(() => {
+    clearConnectTimeout();
+    try {
+      if (canInterruptAssistant()) {
+        interruptAssistant();
+      }
+    } catch {
+      // Ignore teardown-time realtime errors.
+    }
+
+    releaseConnection();
     resetPendingTurn();
     resetToolCalls();
+    liveUserTextRef.current.clear();
     sessionIdRef.current = null;
     setUserCaption('');
     setAssistantCaption('');
     setConnectionLabel('Voice mode is off.');
     setVoicePhase('idle');
-  }, [canInterruptAssistant, interruptAssistant, stopVoiceMeter]);
+  }, [canInterruptAssistant, clearConnectTimeout, interruptAssistant, releaseConnection]);
 
   useEffect(() => teardown, [teardown]);
 
@@ -538,7 +551,7 @@ export function useLiveVoiceSession({
   const handleResponseDone = async () => {
     responseDoneRef.current = true;
     if (pendingAssistantTranscriptRef.current && !assistantMessageAddedRef.current) {
-      addVoiceMessageToChat('assistant', pendingAssistantTranscriptRef.current);
+      addAssistantMessageToChat(pendingAssistantTranscriptRef.current);
       assistantMessageAddedRef.current = true;
     }
     setVoicePhase('listening');
@@ -560,12 +573,28 @@ export function useLiveVoiceSession({
     setConnectionLabel(message);
   };
 
+  const markSessionReady = () => {
+    if (phaseRef.current !== 'connecting') {
+      return;
+    }
+
+    clearConnectTimeout();
+    // The meter starts here so moving bars mean the session can hear you.
+    if (microphoneStreamRef.current) {
+      startVoiceMeter(microphoneStreamRef.current);
+    }
+    setVoicePhase('listening');
+    setConnectionLabel('Connected. Start speaking when you are ready.');
+  };
+
   const handleRealtimeEvent = createRealtimeEventHandler({
     setConnectionLabel,
     setPhase: setVoicePhase,
     setUserCaption,
+    markSessionReady,
     canInterruptAssistant,
-    interruptAssistant,
+    clearInterruptedResponse,
+    appendUserTranscript,
     finalizeUserTranscript,
     updateAssistantCaption,
     maybePersistTurn,
@@ -621,10 +650,33 @@ export function useLiveVoiceSession({
       dataChannelRef.current = connection.dataChannel;
       microphoneStreamRef.current = connection.microphoneStream;
       remoteAudioRef.current = connection.remoteAudio;
-      startVoiceMeter(connection.microphoneStream);
 
-      setVoicePhase('listening');
-      setConnectionLabel('Connected. Start speaking when you are ready.');
+      // Stopped while connecting.
+      if (phaseRef.current !== 'connecting') {
+        releaseConnection();
+        return;
+      }
+
+      // Stay in `connecting` until `session.created` arrives. The timer starts
+      // after the mic permission prompt so a slow first-time answer is not cut off.
+      connectTimeoutRef.current = window.setTimeout(() => {
+        if (phaseRef.current !== 'connecting') {
+          return;
+        }
+        const voiceSessionId = sessionIdRef.current ?? undefined;
+        teardown();
+        const message = 'Live voice took too long to connect. Try again.';
+        void reportClientError({
+          event: 'client.voice.connect_timeout',
+          component: 'use-live-voice-session',
+          message,
+          conversationId: conversationIdRef.current ?? undefined,
+          voiceSessionId,
+        });
+        setError(message);
+        setVoicePhase('error');
+        setConnectionLabel(message);
+      }, CONNECT_TIMEOUT_MS);
     } catch (startError) {
       const voiceSessionId = sessionIdRef.current ?? undefined;
       teardown();

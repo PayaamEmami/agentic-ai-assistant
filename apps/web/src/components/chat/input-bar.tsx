@@ -373,7 +373,18 @@ function VoiceActivityBar({
   volume: number;
   phase: 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error';
 }) {
-  const fallbackBoost = phase === 'connecting' || phase === 'thinking' ? 0.22 : 0.08;
+  if (phase === 'connecting') {
+    return (
+      <div
+        className="flex h-16 flex-1 items-center justify-center rounded-full bg-surface-input px-6"
+        aria-hidden="true"
+      >
+        <span className="animate-pulse text-sm text-foreground-muted">Connecting…</span>
+      </div>
+    );
+  }
+
+  const fallbackBoost = phase === 'thinking' ? 0.22 : 0.08;
   const hasSignal = volume > 0.02;
   const displayLevels = levels.length > 0 ? levels : Array.from({ length: 24 }, () => 0);
   const style = {
