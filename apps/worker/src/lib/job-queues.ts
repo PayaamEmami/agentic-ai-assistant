@@ -1,6 +1,11 @@
 import type { ConnectionOptions } from 'bullmq';
 import { QUEUE_JOB_OPTIONS, QUEUE_NAMES, parseRedisUrl, type WorkerConfig } from '@aaa/config';
-import { createQueueProducer, type QueueProducer } from '@aaa/queues';
+import {
+  createAppSyncProducer,
+  createAutomationProducer,
+  createQueueProducer,
+  type QueueProducer,
+} from '@aaa/queues';
 import type {
   AppSyncJobData,
   AutomationJobData,
@@ -19,30 +24,7 @@ let producers: JobQueueProducers | null = null;
 
 function createJobQueueProducers(connection: ConnectionOptions): JobQueueProducers {
   return {
-    appSync: createQueueProducer<AppSyncJobData>({
-      queueName: QUEUE_NAMES.appSync,
-      jobName: 'sync-app',
-      component: 'worker-job-queues',
-      spanName: 'queue.app_sync.enqueue',
-      connection,
-      jobOptions: QUEUE_JOB_OPTIONS[QUEUE_NAMES.appSync],
-      fallbackCorrelationId: (job) => `app-${job.appCapabilityConfigId}`,
-      jobId: (job) => `app-sync-${job.appCapabilityConfigId}`,
-      spanAttributes: (job) => ({
-        'aaa.app_capability_config.id': job.appCapabilityConfigId,
-      }),
-      log: {
-        event: 'app.sync.enqueued',
-        message: 'App sync job enqueued',
-        context: (job) => ({
-          appCapabilityConfigId: job.appCapabilityConfigId,
-        }),
-        fields: (job) => ({
-          appKind: job.appKind,
-          appCapability: job.capability,
-        }),
-      },
-    }),
+    appSync: createAppSyncProducer(connection),
     ingestion: createQueueProducer<IngestionJobData>({
       queueName: QUEUE_NAMES.ingestion,
       jobName: 'ingest-document',
@@ -85,32 +67,7 @@ function createJobQueueProducers(connection: ConnectionOptions): JobQueueProduce
         }),
       },
     }),
-    automation: createQueueProducer<AutomationJobData>({
-      queueName: QUEUE_NAMES.automation,
-      jobName: 'automation-prompt',
-      component: 'worker-job-queues',
-      spanName: 'queue.automation.enqueue',
-      connection,
-      jobOptions: QUEUE_JOB_OPTIONS[QUEUE_NAMES.automation],
-      fallbackCorrelationId: (job) => `automation-${job.runId}`,
-      // The run row is created before enqueueing, so its id also deduplicates
-      // the job if a scheduler tick is retried.
-      jobId: (job) => `automation-run-${job.runId}`,
-      spanAttributes: (job) => ({
-        'aaa.automation.run_id': job.runId,
-        'aaa.automation.schedule_id': job.scheduleId,
-      }),
-      log: {
-        event: 'automation.run.enqueued',
-        message: 'Automation run enqueued',
-        context: (job) => ({
-          automationRunId: job.runId,
-        }),
-        fields: (job) => ({
-          scheduleId: job.scheduleId,
-        }),
-      },
-    }),
+    automation: createAutomationProducer(connection),
   };
 }
 
