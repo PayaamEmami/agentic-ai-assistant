@@ -82,4 +82,25 @@ describe('createQueueProducer', () => {
       'Test job enqueued',
     );
   });
+
+  it('passes a deduplication id instead of a fixed job id', async () => {
+    const producer = createQueueProducer({
+      queueName: 'test-queue',
+      jobName: 'test-job',
+      component: 'test-producer',
+      spanName: 'queue.test.enqueue',
+      connection: { host: 'localhost', port: 6379 },
+      jobOptions: { attempts: 2 },
+      fallbackCorrelationId: (job) => `fallback-${job.id}`,
+      deduplicationId: (job) => `dedupe-${job.id}`,
+    });
+
+    await producer.enqueue({ id: '123', correlationId: 'corr-1' });
+
+    expect(mocks.add).toHaveBeenCalledWith(
+      'test-job',
+      { id: '123', correlationId: 'corr-1' },
+      { attempts: 2, deduplication: { id: 'dedupe-123' } },
+    );
+  });
 });

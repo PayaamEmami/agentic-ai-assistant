@@ -35,6 +35,12 @@ export interface MessageRepository {
   replaceAssistantText(id: string, text: string): Promise<void>;
   appendContentBlocks(id: string, blocks: unknown[]): Promise<void>;
   setContent(id: string, content: unknown[]): Promise<void>;
+  /**
+   * Claims the follow-up turn for an assistant message's tool group. Returns
+   * false when a different tool execution already claimed it. The same tool
+   * execution can claim again, so a retried continuation job still runs.
+   */
+  claimContinuation(id: string, toolExecutionId: string): Promise<boolean>;
 }
 
 function hasOwn(object: object, key: string): boolean {
@@ -258,6 +264,19 @@ export const messageRepository: MessageRepository = {
        WHERE id = $2`,
       [JSON.stringify(content), id],
     );
+  },
+
+  async claimContinuation(id: string, toolExecutionId: string): Promise<boolean> {
+    const pool = getPool();
+    const result = await pool.query(
+      `UPDATE messages
+       SET continued_by_tool_execution_id = $2
+       WHERE id = $1
+         AND (continued_by_tool_execution_id IS NULL OR continued_by_tool_execution_id = $2)
+       RETURNING id`,
+      [id, toolExecutionId],
+    );
+    return (result.rowCount ?? 0) > 0;
   },
 
   async appendContentBlocks(id: string, blocks: unknown[]): Promise<void> {

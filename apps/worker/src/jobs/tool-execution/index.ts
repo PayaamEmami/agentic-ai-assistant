@@ -21,6 +21,10 @@ interface FinalizeToolExecutionInput {
   result: SettledToolExecutionResult;
 }
 
+const INTERRUPTED_OUTPUT = {
+  error: 'The tool stopped before it reported a result. It may or may not have taken effect.',
+};
+
 export async function finalizeToolExecution({
   toolExecutionId,
   toolName,
@@ -34,6 +38,63 @@ export async function finalizeToolExecution({
   const output = result.success ? result.result : { error: result.error ?? 'Tool execution failed' };
 
   await toolExecutionRepository.updateStatus(toolExecutionId, status, output);
+  await announceToolResult({
+    toolExecutionId,
+    toolName,
+    conversationId,
+    correlationId,
+    messageId,
+    originMode,
+    status,
+    output,
+  });
+
+  if (result.success) {
+    logger.info(
+      {
+        event: 'tool.execution.completed',
+        outcome: 'success',
+        toolExecutionId,
+        toolName,
+        conversationId,
+        correlationId,
+      },
+      'Tool execution completed',
+    );
+    return;
+  }
+
+  logger.warn(
+    {
+      event: 'tool.execution.completed',
+      outcome: 'failure',
+      toolExecutionId,
+      toolName,
+      conversationId,
+      correlationId,
+      error: result.error,
+    },
+    'Tool execution failed',
+  );
+}
+
+/**
+ * Everything after the status write. Safe to repeat: the inline block is
+ * overwritten, and the continuation job id is fixed per tool execution.
+ */
+async function announceToolResult({
+  toolExecutionId,
+  toolName,
+  conversationId,
+  correlationId,
+  messageId,
+  originMode,
+  status,
+  output,
+}: Omit<FinalizeToolExecutionInput, 'result'> & {
+  status: 'completed' | 'failed';
+  output: unknown;
+}): Promise<void> {
   await updateInlineToolResult(messageId, toolExecutionId, {
     status,
     output,
@@ -70,34 +131,60 @@ export async function finalizeToolExecution({
       'Skipping HTTP continuation for voice-origin tool execution',
     );
   }
+}
 
-  if (result.success) {
-    logger.info(
-      {
-        event: 'tool.execution.completed',
-        outcome: 'success',
-        toolExecutionId,
-        toolName,
-        conversationId,
-        correlationId,
-      },
-      'Tool execution completed',
+/**
+ * An earlier attempt of this job claimed the row and then threw or stalled, so
+ * the claim cannot succeed again. Finish what that attempt left undone instead
+ * of skipping, or the chat never continues.
+ */
+async function resumeInterruptedExecution(
+  job: Job<ToolExecutionJobData>,
+  execution: ToolExecutionRecord,
+): Promise<boolean> {
+  const { toolExecutionId, toolName, conversationId, correlationId } = job.data;
+  let settled: ToolExecutionRecord | null = execution;
+
+  if (execution.status === 'running') {
+    // The tool may have run, so do not run it again. Report it as interrupted.
+    settled = await toolExecutionRepository.finishIfRunning(
+      toolExecutionId,
+      'failed',
+      INTERRUPTED_OUTPUT,
     );
-    return;
+    settled ??= await toolExecutionRepository.findById(toolExecutionId);
+  }
+
+  if (!settled || (settled.status !== 'completed' && settled.status !== 'failed')) {
+    return false;
   }
 
   logger.warn(
     {
-      event: 'tool.execution.completed',
+      event: 'tool.execution.resumed',
       outcome: 'failure',
       toolExecutionId,
       toolName,
       conversationId,
       correlationId,
-      error: result.error,
+      previousStatus: execution.status,
+      status: settled.status,
+      attemptsStarted: job.attemptsStarted,
     },
-    'Tool execution failed',
+    'Finishing a tool execution left over from an interrupted attempt',
   );
+
+  await announceToolResult({
+    toolExecutionId,
+    toolName,
+    conversationId,
+    correlationId,
+    messageId: settled.messageId,
+    originMode: settled.originMode,
+    status: settled.status,
+    output: settled.output,
+  });
+  return true;
 }
 
 export async function handleToolExecution(job: Job<ToolExecutionJobData>): Promise<void> {
@@ -144,6 +231,11 @@ export async function handleToolExecution(job: Job<ToolExecutionJobData>): Promi
 
   const claimed = await toolExecutionRepository.claimForExecution(toolExecutionId);
   if (!claimed) {
+    // attemptsStarted counts this pickup too, so above 1 means a retry or a
+    // restart after a stall.
+    if (job.attemptsStarted > 1 && (await resumeInterruptedExecution(job, execution))) {
+      return;
+    }
     logger.info(
       {
         event: 'tool.execution.skipped',

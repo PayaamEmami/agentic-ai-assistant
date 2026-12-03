@@ -18,7 +18,13 @@ export interface QueueProducerConfig<TJobData extends { correlationId: string }>
   connection: ConnectionOptions;
   jobOptions?: JobsOptions;
   fallbackCorrelationId(job: TJobData): string;
+  /**
+   * A fixed id stays taken while BullMQ keeps the finished job, so only use it
+   * for work that must run once per id. For "one at a time" use deduplicationId.
+   */
   jobId?: (job: TJobData) => string | undefined;
+  /** Drops an enqueue while a job with the same id is waiting, delayed, or active. */
+  deduplicationId?: (job: TJobData) => string | undefined;
   spanAttributes?: (job: TJobData) => SpanAttributes;
   log?: {
     message: string;
@@ -45,6 +51,7 @@ export function createQueueProducer<TJobData extends { correlationId: string }>(
   jobOptions,
   fallbackCorrelationId,
   jobId,
+  deduplicationId,
   spanAttributes,
   log,
 }: QueueProducerConfig<TJobData>): QueueProducer<TJobData> {
@@ -67,6 +74,7 @@ export function createQueueProducer<TJobData extends { correlationId: string }>(
       };
 
       const maybeJobId = jobId?.(payload);
+      const maybeDeduplicationId = deduplicationId?.(payload);
       const typedJobName = jobName as Parameters<Queue<TJobData, unknown, string>['add']>[0];
       const typedPayload = payload as Parameters<Queue<TJobData, unknown, string>['add']>[1];
       await withSpan(
@@ -79,6 +87,7 @@ export function createQueueProducer<TJobData extends { correlationId: string }>(
           getQueue().add(typedJobName, typedPayload, {
             ...jobOptions,
             ...(maybeJobId ? { jobId: maybeJobId } : {}),
+            ...(maybeDeduplicationId ? { deduplication: { id: maybeDeduplicationId } } : {}),
           }),
       );
 
