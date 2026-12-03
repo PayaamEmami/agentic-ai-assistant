@@ -54,8 +54,9 @@ describe('createAppSyncProducer', () => {
       expect.objectContaining({ appCapabilityConfigId: 'app-1', correlationId: 'corr-1' }),
       expect.objectContaining({
         attempts: 5,
-        jobId: 'app-sync-app-1',
+        deduplication: { id: 'app-sync-app-1' },
       }),
     );
+    expect(mocks.add.mock.calls[0]?.[2]).not.toHaveProperty('jobId');
   });
 });

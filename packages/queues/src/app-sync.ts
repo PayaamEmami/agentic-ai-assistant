@@ -14,7 +14,9 @@ export function createAppSyncProducer(
     connection,
     jobOptions: QUEUE_JOB_OPTIONS[QUEUE_NAMES.appSync],
     fallbackCorrelationId: (job) => `app-${job.appCapabilityConfigId}`,
-    jobId: (job) => `app-sync-${job.appCapabilityConfigId}`,
+    // One sync per app config at a time. A jobId would also block every later
+    // sync for as long as BullMQ keeps the finished job.
+    deduplicationId: (job) => `app-sync-${job.appCapabilityConfigId}`,
     spanAttributes: (job) => ({
       'aaa.app_capability_config.id': job.appCapabilityConfigId,
     }),

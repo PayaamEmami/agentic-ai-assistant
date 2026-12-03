@@ -280,18 +280,18 @@ export class ChatService {
       return { continued: false, reason: 'tool_group_still_in_progress' };
     }
 
-    // Only one execution in the group may start the follow-up turn. Prefer the
-    // lexicographically smallest id so parallel completions cannot double-reply.
-    const continuationLeaderId = [...groupedExecutions]
-      .map((item) => item.id)
-      .sort()[0];
-    if (execution.id !== continuationLeaderId) {
-      return { continued: false, reason: 'not_continuation_leader' };
-    }
-
     const requestContent = getLatestUserRequestText(recentMessages);
     if (!requestContent) {
       return { continued: false, reason: 'missing_user_request' };
+    }
+
+    // Every execution in the group enqueues a continuation, and the group may
+    // finish in any order. Whichever continuation first sees it finished claims
+    // the message, so parallel completions cannot double-reply. A fixed leader
+    // would stall the chat when it finished before its siblings.
+    const claimed = await messageRepository.claimContinuation(execution.messageId, execution.id);
+    if (!claimed) {
+      return { continued: false, reason: 'continuation_already_claimed' };
     }
 
     const result = await generateAssistantTurn(this.turnRunnerDeps(), {
